@@ -46,6 +46,9 @@ LRESULT TooltipWindow::HandleMessage(HWND w,UINT m,WPARAM a,LPARAM b){
         if(GET_X_LPARAM(b)>=surface_.Width()-MulDiv(126,dpi_,96)&&
            GET_Y_LPARAM(b)>=surface_.Height()-MulDiv(44,dpi_,96)&&aboutHandler_) aboutHandler_();
         return 0;
+    case WM_RBUTTONUP:
+        if(contextMenuHandler_) contextMenuHandler_();
+        return 0;
     case WM_SETCURSOR:{
         POINT p{};GetCursorPos(&p);ScreenToClient(w,&p);
         if(p.x>=surface_.Width()-MulDiv(126,dpi_,96)&&p.y>=surface_.Height()-MulDiv(44,dpi_,96)){

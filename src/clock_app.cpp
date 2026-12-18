@@ -7,11 +7,11 @@
 #include <string>
 namespace hengam {
 namespace {
-constexpr wchar_t kMessageWindowClass[]=L"HengamMessageWindow";
 constexpr wchar_t kRunKeyPath[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kRunValueName[]=L"Hengam";
-constexpr wchar_t kSettingsKeyPath[]=L"Software\\AyubSoftware\\Hengam";
+constexpr wchar_t kSettingsKeyPath[]=L"Software\\AmirAl\\Hengam";
 constexpr wchar_t kStartAtLogonValue[]=L"StartAtLogon";
+constexpr wchar_t kHideTrayValue[]=L"HideTrayIcon";
 constexpr UINT outsideClick=WM_APP+2;
 bool Startup(){
     return RegGetValueW(HKEY_CURRENT_USER,kRunKeyPath,kRunValueName,RRF_RT_REG_SZ,nullptr,nullptr,nullptr)==ERROR_SUCCESS;
@@ -28,6 +28,10 @@ bool ToggleStartup(){
     RegSetKeyValueW(HKEY_CURRENT_USER,kSettingsKeyPath,kStartAtLogonValue,REG_DWORD,&enable,sizeof(enable));
     return true;
 }
+void SaveTrayHidden(bool hidden){
+    DWORD value=hidden?1:0;
+    RegSetKeyValueW(HKEY_CURRENT_USER,kSettingsKeyPath,kHideTrayValue,REG_DWORD,&value,sizeof(value));
+}
 bool SameDate(Date a,Date b){return a.year==b.year&&a.month==b.month&&a.day==b.day;}
 template<class T> bool SameContent(const T& a,const T& b){
     if(!SameDate(a.gregorian,b.gregorian)||!SameDate(a.hijri,b.hijri)||!SameDate(a.jalali,b.jalali)||
@@ -42,10 +46,10 @@ template<class T> bool SameContent(const T& a,const T& b){
 bool SameSnapshot(const CalendarSnapshot& a,const CalendarSnapshot& b){
     return a.valid==b.valid&&SameContent(a,b);
 }
+// Classic tooltips, and the XAML popup host that Windows 11 uses for taskbar tooltips.
 bool IsNativeTooltipClass(HWND w){
     wchar_t name[128]{};GetClassNameW(w,name,128);
-    if(!wcscmp(name,L"HengamTooltipWindow")||!wcscmp(name,L"HengamAboutWindow")) return false;
-    return !_wcsicmp(name,L"tooltips_class32");
+    return !_wcsicmp(name,L"tooltips_class32")||!_wcsicmp(name,L"Xaml_WindowedPopupClass");
 }
 }
 ClockApp* ClockApp::mouseHookOwner_=nullptr;
@@ -63,10 +67,16 @@ bool ClockApp::Initialize(){
     if(!CreateMessageWindow()||!graphics_.Initialize(instance_)||!tooltip_.Create(graphics_,instance_)||
        !about_.Create(graphics_,instance_)) return false;
     tooltip_.SetAboutHandler([this]{ShowAbout();});
+    tooltip_.SetContextMenuHandler([this]{PostMessageW(window_,kContextMenuMessage,0,0);});
     icon_=LoadIconW(instance_,MAKEINTRESOURCEW(IDI_APP_ICON));
     if(!icon_) icon_=LoadIconW(nullptr,IDI_APPLICATION);
-    AddTrayIcon();locator_.Start();calendar_.Start();
+    LoadTrayHidden();ApplyTrayVisibility();locator_.Start();calendar_.Start();
     mouseHookOwner_=this;
+    // Hide the clock's native tooltip the moment it appears; OnPoll repeats this as a fallback.
+    showHook_=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_SHOW,nullptr,WinEventProc,0,0,
+        WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
+    uncloakHook_=SetWinEventHook(EVENT_OBJECT_UNCLOAKED,EVENT_OBJECT_UNCLOAKED,nullptr,WinEventProc,0,0,
+        WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     mouseHook_=SetWindowsHookExW(WH_MOUSE_LL,MouseHookProc,instance_,0);
     pollTimerId_=SetTimer(window_,kPollTimerId,kPollIntervalMs,nullptr);
     return mouseHook_&&pollTimerId_;
@@ -79,6 +89,11 @@ int ClockApp::Run(){
 void ClockApp::Shutdown(){
     if(shuttingDown_) return;
     shuttingDown_=true;
+    if(showHook_) UnhookWinEvent(showHook_);
+    if(uncloakHook_) UnhookWinEvent(uncloakHook_);
+    showHook_=uncloakHook_=nullptr;
+    if(hotkeyRegistered_&&window_) UnregisterHotKey(window_,kHotkeyId);
+    hotkeyRegistered_=false;
     if(mouseHook_) UnhookWindowsHookEx(mouseHook_);
     mouseHookOwner_=nullptr;
     if(pollTimerId_) KillTimer(window_,pollTimerId_);
@@ -96,9 +111,18 @@ LRESULT CALLBACK ClockApp::MouseHookProc(int code,WPARAM a,LPARAM b){
     }
     return CallNextHookEx(nullptr,code,a,b);
 }
+void CALLBACK ClockApp::WinEventProc(HWINEVENTHOOK,DWORD,HWND window,LONG objectId,LONG childId,DWORD,DWORD){
+    // childId 0 is CHILDID_SELF: the event is about the window itself.
+    auto* app=mouseHookOwner_;
+    if(app&&window&&objectId==OBJID_WINDOW&&childId==0&&app->MatchesNativeTooltip(window,false))
+        ShowWindowAsync(window,SW_HIDE);
+}
 LRESULT ClockApp::HandleMessage(HWND w,UINT m,WPARAM a,LPARAM b){
     if(m&&m==taskbarCreatedMessage_){tray_.Remove();AddTrayIcon();return 0;}
     switch(m){
+    case WM_HOTKEY:if(a==WPARAM(kHotkeyId)) ShowTrayMenu();return 0;
+    case kContextMenuMessage:ShowTrayMenu();return 0;
+    case kRemoteCommandMessage:OnRemoteCommand(a);return 0;
     case WM_TIMER:OnPoll();return 0;
     case kTrayCallbackMessage:OnTrayEvent(b);return 0;
     case outsideClick:DismissForOutsideClick({LONG(a),LONG(b)});return 0;
@@ -119,17 +143,46 @@ void ClockApp::DismissForOutsideClick(POINT p){
     }
 }
 void ClockApp::AddTrayIcon(){
+    if(trayHidden_) return;
     lastTrayRetryTick_=GetTickCount64();tray_.Add(window_,icon_,L"هنگام");
+}
+void ClockApp::LoadTrayHidden(){
+    DWORD value=0,size=sizeof(value);
+    if(RegGetValueW(HKEY_CURRENT_USER,kSettingsKeyPath,kHideTrayValue,RRF_RT_REG_DWORD,nullptr,&value,&size)==ERROR_SUCCESS)
+        trayHidden_=value!=0;
+    if(trayOverride_>=0){trayHidden_=trayOverride_!=0;SaveTrayHidden(trayHidden_);}
+}
+// While the tray icon is hidden, Ctrl+Alt+H opens the menu. Right-clicking the card and starting
+// hengam.exe again work too, so the hotkey is only a convenience if another program owns it.
+void ClockApp::ApplyTrayVisibility(){
+    if(trayHidden_){
+        tray_.Remove();
+        if(!hotkeyRegistered_) hotkeyRegistered_=RegisterHotKey(window_,kHotkeyId,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,'H')!=FALSE;
+    }else{
+        if(hotkeyRegistered_) UnregisterHotKey(window_,kHotkeyId);
+        hotkeyRegistered_=false;
+        AddTrayIcon();
+    }
+}
+void ClockApp::SetTrayHidden(bool hidden){
+    trayHidden_=hidden;SaveTrayHidden(hidden);ApplyTrayVisibility();
+}
+void ClockApp::OnRemoteCommand(WPARAM command){
+    if(command==kRemoteShowTray&&trayHidden_) SetTrayHidden(false);
+    else if(command==kRemoteHideTray&&!trayHidden_) SetTrayHidden(true);
+    else if(command==kRemoteOpenMenu&&trayHidden_) ShowTrayMenu();
 }
 void ClockApp::OnTrayEvent(LPARAM msg){
     if(msg==WM_RBUTTONUP||msg==WM_CONTEXTMENU) ShowTrayMenu();
     if(msg==WM_LBUTTONUP){revealOnStart_=true;clickSuppressed_=false;hoverSinceTick_=0;hovering_=false;}
 }
 void ClockApp::ShowTrayMenu(){
+    if(menuOpen_||shuttingDown_) return;
     auto menu=CreatePopupMenu();
     if(!menu) return;
     menuOpen_=true;tooltip_.HideNow();about_.Hide();
     AppendMenuW(menu,MF_STRING|(Startup()?MF_CHECKED:0),kTrayStartupCommand,L"\u200EStart with Windows");
+    AppendMenuW(menu,MF_STRING|(trayHidden_?0:MF_CHECKED),kTrayToggleCommand,L"\u200EShow tray icon");
     AppendMenuW(menu,MF_STRING,kTrayAboutCommand,L"\u200EAbout");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     AppendMenuW(menu,MF_STRING,kTrayExitCommand,L"\u200EExit");
@@ -138,6 +191,15 @@ void ClockApp::ShowTrayMenu(){
     DestroyMenu(menu);PostMessageW(window_,WM_NULL,0,0);menuOpen_=false;
     if(cmd==kTrayExitCommand) PostQuitMessage(0);
     if(cmd==kTrayAboutCommand) ShowAbout();
+    if(cmd==kTrayToggleCommand){
+        SetTrayHidden(!trayHidden_);
+        if(trayHidden_){
+            std::wstring text=L"The tray icon is hidden and Hengam keeps running. To open the menu again, ";
+            if(hotkeyRegistered_) text+=L"press Ctrl+Alt+H, ";
+            text+=L"right-click the popover card, or start Hengam again.";
+            MessageBoxW(nullptr,text.c_str(),L"هنگام",MB_OK|MB_ICONINFORMATION|MB_SETFOREGROUND|MB_TOPMOST);
+        }
+    }
     if(cmd==kTrayStartupCommand&&!ToggleStartup()) MessageBoxW(nullptr,L"تغییر تنظیمات ممکن نشد.",L"هنگام",MB_ICONERROR);
 }
 const ClockPlacement& ClockApp::PreferredPlacement() const{
@@ -167,18 +229,28 @@ bool ClockApp::CursorOverClock(const ClockPlacement& p,POINT cursor){
     return p.valid&&p.taskbarVisible&&PtInRect(&p.clock,cursor)&&
         (GetAncestor(WindowFromPoint(cursor),GA_ROOT)==p.taskbarWindow||TaskbarIsUnderClock(p));
 }
-void ClockApp::SuppressNativeClockTooltip(const ClockPlacement& p){
+void ClockApp::SetNativeGuard(const ClockPlacement& p){
     DWORD pid=0;GetWindowThreadProcessId(p.taskbarWindow,&pid);
-    struct Query{DWORD pid;RECT clock;} query{pid,p.clock};
+    nativeGuard_={true,p.clock,pid,p.dpi};
+}
+// True for a small tooltip window of the taskbar process. While the cursor is over the clock this
+// is the clock's own tooltip; the position test is only used by the polling fallback.
+bool ClockApp::MatchesNativeTooltip(HWND w,bool nearClockOnly) const{
+    const NativeGuard& g=nativeGuard_;
+    if(!g.active) return false;
+    DWORD owner=0;GetWindowThreadProcessId(w,&owner);
+    if(owner!=g.processId||!IsNativeTooltipClass(w)) return false;
+    RECT r{};
+    if(!GetWindowRect(w,&r)||r.bottom-r.top>=MulDiv(160,g.dpi,96)||r.right-r.left>=MulDiv(650,g.dpi,96)) return false;
+    return !nearClockOnly||(r.right>=g.clock.left&&r.left<=g.clock.right&&abs(r.bottom-g.clock.top)<MulDiv(48,g.dpi,96));
+}
+void ClockApp::HideNativeClockTooltips(){
+    if(!nativeGuard_.active) return;
     EnumWindows([](HWND w,LPARAM param)->BOOL{
-        auto& q=*reinterpret_cast<Query*>(param);
-        DWORD owner=0;GetWindowThreadProcessId(w,&owner);
-        RECT r{};
-        if(owner==q.pid&&IsWindowVisible(w)&&IsNativeTooltipClass(w)&&GetWindowRect(w,&r)&&
-           r.right>=q.clock.left&&r.left<=q.clock.right&&abs(r.bottom-q.clock.top)<48&&
-           r.bottom-r.top<160&&r.right-r.left<650) ShowWindowAsync(w,SW_HIDE);
+        auto* app=reinterpret_cast<ClockApp*>(param);
+        if(IsWindowVisible(w)&&app->MatchesNativeTooltip(w,true)) ShowWindowAsync(w,SW_HIDE);
         return TRUE;
-    },reinterpret_cast<LPARAM>(&query));
+    },reinterpret_cast<LPARAM>(this));
 }
 void ClockApp::ResetHover(){
     hovering_=false;hoverSinceTick_=0;hasShownContent_=false;
@@ -193,8 +265,8 @@ void ClockApp::RefreshPopoverContent(const CalendarSnapshot& s){
 }
 void ClockApp::OnPoll(){
     auto now=GetTickCount64();
-    if(!tray_.IsAdded()&&now-lastTrayRetryTick_>=kTrayRetryIntervalMs) AddTrayIcon();
-    if(menuOpen_||shuttingDown_) return;
+    if(!trayHidden_&&!tray_.IsAdded()&&now-lastTrayRetryTick_>=kTrayRetryIntervalMs) AddTrayIcon();
+    if(menuOpen_||shuttingDown_){nativeGuard_.active=false;return;}
     if(graphics_.IsLost()){
         if(now-lastGraphicsRetryTick_>=kTrayRetryIntervalMs){lastGraphicsRetryTick_=now;RecreateGraphics();}
         return;
@@ -203,12 +275,17 @@ void ClockApp::OnPoll(){
         tooltip_.EnsureTopMost();about_.EnsureTopMost();lastTopMostTick_=now;
     }
     RECT aboutRect{};
-    if(about_.ScreenRect(aboutRect)) return;
+    if(about_.ScreenRect(aboutRect)){nativeGuard_.active=false;return;}
     placements_=locator_.Placements();
     POINT pt{};GetCursorPos(&pt);
     const ClockPlacement* hit=nullptr;
     for(auto& loc:placements_) if(CursorOverClock(loc,pt)){hit=&loc;break;}
     if(!hit) clickSuppressed_=false;
+    // Keep the native clock tooltip hidden while the cursor is over the clock (not after a click,
+    // which opens the Windows calendar) and for as long as our card is showing.
+    if(hit&&!clickSuppressed_) SetNativeGuard(*hit);
+    else if(!tooltip_.IsVisible()) nativeGuard_.active=false;
+    HideNativeClockTooltips();
     if(clickSuppressed_) return;
     if(revealOnStart_&&hovering_&&now-hoverSinceTick_>4500) revealOnStart_=false;
     if(!hit&&revealOnStart_&&!placements_.empty()) hit=&PreferredPlacement();
@@ -224,7 +301,6 @@ void ClockApp::OnPoll(){
     }
     auto elapsed=now-hoverSinceTick_;
     if(!revealOnStart_&&elapsed<kPopoverHoverDelayMs) return;
-    if(hit&&!revealOnStart_) SuppressNativeClockTooltip(placement_);
     RefreshPopoverContent(calendar_.Snapshot());
     if(!popoverContent_.fromApi&&calendar_.IsPending()&&elapsed<kPopoverDataWaitMs&&!tooltip_.IsVisible()) return;
     if(!hasShownContent_||!SameContent(shownContent_,popoverContent_)||shownContent_.fromApi!=popoverContent_.fromApi){

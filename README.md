@@ -20,6 +20,7 @@ Debug:
 
 ## Notes
 
+- Settings are stored under `HKCU\Software\AmirAl\Hengam`. Builds from before the rename used a different registry key; it is no longer read and can be deleted.
 - Requires Windows 11, Visual Studio 2022 Build Tools (MSVC and Windows SDK) and xmake. See BUILD.md.
 - The setup target appends `hengam.exe` to `setup.exe`, followed by the nine bytes `HENGAMPG1` and the payload length.
 
@@ -32,6 +33,20 @@ Debug:
 | `resources/vazirmatn-ui-regular.ttf` | **Not included** | A licensed (SIL OFL) Vazirmatn UI or Vazirmatn Regular TTF, renamed to this |
 
 The build succeeds without the TTF. The cards then use an installed "Vazirmatn UI" or "Vazirmatn" font, and Segoe UI if neither is installed. After adding the TTF, run `xmake f -c` with your usual mode and arch, then `xmake -r`, so it gets embedded.
+
+## Tray icon
+
+The tray icon is shown by default. Right-click it and clear **Show tray icon** to hide it; Hengam keeps running and the popover keeps working. The choice is saved in `HKCU\Software\AmirAl\Hengam` (`HideTrayIcon`). While the icon is hidden, the menu (Start with Windows, Show tray icon, About, Exit) opens with any of these:
+
+- the hotkey **Ctrl+Alt+H** (not available if another program already uses it);
+- a right-click on the popover card;
+- starting `hengam.exe` again, which opens the menu of the running copy.
+
+`hengam.exe --show-tray` and `hengam.exe --hide-tray` change the setting directly, in a running or a new copy.
+
+## Native clock tooltip
+
+While the cursor is over the clock, Hengam hides the small tooltip window that Explorer shows for it (a `tooltips_class32` or `Xaml_WindowedPopupClass` window of the taskbar process). It listens for new windows with `SetWinEventHook` and re-checks every 50 ms. The clock itself and its click flyout are not touched. Hovering and clicking the clock behave as in Windows.
 
 ## Behavior and verification
 

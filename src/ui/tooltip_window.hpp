@@ -19,6 +19,7 @@ public:
     bool ContainsPoint(POINT pt, int proximity = 0) const;
     void EnsureTopMost();
     void SetAboutHandler(std::function<void()> handler) { aboutHandler_ = std::move(handler); }
+    void SetContextMenuHandler(std::function<void()> handler) { contextMenuHandler_ = std::move(handler); }
     LRESULT HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
 private:
     static LRESULT CALLBACK WindowProc(HWND, UINT, WPARAM, LPARAM);
@@ -35,6 +36,7 @@ private:
     UINT dpi_ = 96;
     PopoverContent content_;
     std::function<void()> aboutHandler_;
+    std::function<void()> contextMenuHandler_;
     bool visible_ = false;
     bool animatingOut_ = false;
     static constexpr wchar_t kClassName[] = L"HengamTooltipWindow";

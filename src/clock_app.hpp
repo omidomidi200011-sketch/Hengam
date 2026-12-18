@@ -18,9 +18,19 @@ public:
     bool Initialize();
     int Run();
     void SetRevealOnStart() { revealOnStart_ = true; }
+    void OverrideTrayHidden(bool hidden) { trayOverride_ = hidden ? 1 : 0; }
 private:
+    // Where the cursor is while it is over the clock; used to find its native tooltip.
+    struct NativeGuard {
+        bool active = false;
+        RECT clock{};
+        DWORD processId = 0;
+        UINT dpi = 96;
+    };
     static LRESULT CALLBACK WindowProc(HWND, UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK MouseHookProc(int code, WPARAM wParam, LPARAM lParam);
+    static void CALLBACK WinEventProc(HWINEVENTHOOK hook, DWORD event, HWND window, LONG objectId,
+                                      LONG childId, DWORD threadId, DWORD eventTime);
     LRESULT HandleMessage(HWND, UINT, WPARAM, LPARAM);
     bool CreateMessageWindow();
     void Shutdown();
@@ -29,16 +39,28 @@ private:
     void ShowTrayMenu();
     void ShowAbout();
     void AddTrayIcon();
+    void LoadTrayHidden();
+    void ApplyTrayVisibility();
+    void SetTrayHidden(bool hidden);
+    void OnRemoteCommand(WPARAM command);
     void ResetHover();
     void RecreateGraphics();
     void DismissForOutsideClick(POINT screenPoint);
-    static void SuppressNativeClockTooltip(const ClockPlacement& placement);
+    void SetNativeGuard(const ClockPlacement& placement);
+    bool MatchesNativeTooltip(HWND window, bool nearClockOnly) const;
+    void HideNativeClockTooltips();
     void RefreshPopoverContent(const CalendarSnapshot& snapshot);
     const ClockPlacement& PreferredPlacement() const;
     static bool CursorOverClock(const ClockPlacement& placement, POINT cursor);
     static bool TaskbarIsUnderClock(const ClockPlacement& placement);
     static ClockApp* mouseHookOwner_;
     HHOOK mouseHook_ = nullptr;
+    HWINEVENTHOOK showHook_ = nullptr;
+    HWINEVENTHOOK uncloakHook_ = nullptr;
+    NativeGuard nativeGuard_;
+    bool trayHidden_ = false;
+    bool hotkeyRegistered_ = false;
+    int trayOverride_ = -1;
     HINSTANCE instance_ = nullptr;
     HWND window_ = nullptr;
     HICON icon_ = nullptr;

@@ -26,11 +26,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "CompanyName",      "AyubSoftware"
+            VALUE "CompanyName",      "AmirAl"
             VALUE "FileDescription",  "Windows 11 date popover and holiday accent"
             VALUE "FileVersion",      "1.0.0.0"
             VALUE "InternalName",     "hengam"
-            VALUE "LegalCopyright",   "Copyright (C) 2026 AyubSoftware"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 AmirAl"
             VALUE "OriginalFilename", "hengam.exe"
             VALUE "ProductName",      "Hengam"
             VALUE "ProductVersion",   "1.0.0.0"

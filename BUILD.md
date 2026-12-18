@@ -57,3 +57,6 @@ The installer downloads its channel feed from `aka.ms`. If that fails:
 5. Toggle "Start with Windows" and check `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 6. Check a second monitor at a different scale, restart Explorer, and put the PC to sleep and wake it.
 7. Run `setup.exe` (also after a rebuild) and check the Start Menu shortcut and the installed copy.
+8. Native tooltip: hover over the clock for two seconds. The Windows tooltip must not appear at any moment, and our card must appear after about half a second. Click the clock: the Windows calendar flyout must still open. If a native tooltip still shows up, tell me its window class (Spy++ or the Windows SDK "Inspect" tool) and I will add it.
+9. Hidden tray icon: right-click the tray icon, clear "Show tray icon". The icon disappears and the card still works. Then try Ctrl+Alt+H, a right-click on the card, and starting `hengam.exe` a second time: each opens the menu. Choose "Show tray icon" and check the icon returns. Run `hengam.exe --hide-tray` and `hengam.exe --show-tray` while it is running.
+10. The About card shows "AmirAl", and the file properties of both executables show "AmirAl" as the company.

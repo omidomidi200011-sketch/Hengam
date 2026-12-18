@@ -93,7 +93,7 @@ void AboutWindow::Render(){
     line(L"نسخه ۱.۰.۰",69,12,0x777777);
     line(L"تقویم سبک برای نوار وظیفه ویندوز ۱۱",104,13,0x2b2b2b);
     paint_.DrawLine(ctx,{54*s,131*s},{266*s,131*s},ColorF(0xe5e0d5),s);
-    line(L"ساخته‌شده توسط AyubSoftware",155,12,0x777777);
+    line(L"ساخته‌شده توسط AmirAl",155,12,0x777777);
     line(L"داده‌ها از time.ir",182,12,0x777777);
 }
 }
