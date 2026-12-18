@@ -1,0 +1,99 @@
+#include "about_window.hpp"
+#include "window_proc.hpp"
+#include <windowsx.h>
+#include <algorithm>
+#include <cmath>
+namespace hengam {
+using Microsoft::WRL::ComPtr;
+using D2D1::ColorF;
+LRESULT CALLBACK AboutWindow::WindowProc(HWND w,UINT m,WPARAM a,LPARAM b){
+    return WindowProcDispatch(w,m,a,b,&AboutWindow::HandleMessage);
+}
+bool AboutWindow::Create(GraphicsDevice& d,HINSTANCE h){
+    instance_=h;device_=&d;
+    WNDCLASSW cls{};
+    cls.hInstance=h;cls.lpszClassName=kClassName;cls.lpfnWndProc=WindowProc;
+    cls.hCursor=LoadCursorW(nullptr,IDC_ARROW);
+    if(!RegisterClassW(&cls)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS) return false;
+    window_=CreateWindowExW(WS_EX_LAYERED|WS_EX_NOREDIRECTIONBITMAP|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,
+        kClassName,L"هنگام",WS_POPUP,-32000,-32000,1,1,nullptr,nullptr,h,this);
+    if(!window_||!SetLayeredWindowAttributes(window_,0,255,LWA_ALPHA)||!paint_.Initialize(d,h)||
+       !surface_.Initialize(d)||!surface_.BindWindow(window_)) return false;
+    motion_.Attach(d.CompositionDevice(),surface_.Visual(),surface_.EffectGroup());
+    return true;
+}
+void AboutWindow::Destroy(){
+    motion_.Attach(nullptr,nullptr,nullptr);
+    surface_.Shutdown();paint_.Shutdown();
+    if(window_) DestroyWindow(window_);
+    window_=nullptr;visible_=false;
+}
+void AboutWindow::EnsureTopMost(){
+    if(visible_) SetWindowPos(window_,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+}
+LRESULT AboutWindow::HandleMessage(HWND w,UINT m,WPARAM a,LPARAM b){
+    switch(m){
+    case WM_MOUSEACTIVATE:return MA_NOACTIVATE;
+    case WM_NCHITTEST:return HTCLIENT;
+    case WM_ERASEBKGND:return 1;
+    case WM_TIMER:
+        if(motion_.Tick()){
+            KillTimer(w,1);
+            if(!motion_.IsVisible()){ShowWindow(w,SW_HIDE);visible_=false;}
+        }
+        return 0;
+    
+    }
+    return DefWindowProcW(w,m,a,b);
+}
+namespace {
+RECT Position(RECT anchor,RECT monitor,int width,int height,int gap){
+    MONITORINFO info{sizeof(info)};
+    if(GetMonitorInfoW(MonitorFromRect(&anchor,MONITOR_DEFAULTTONEAREST),&info)) monitor=info.rcWork;
+    LONG x=std::max(monitor.left+gap,std::min(anchor.right,monitor.right-gap)-width);
+    LONG y=anchor.top-height-gap;
+    if(y<monitor.top) y=anchor.bottom+gap;
+    y=std::max(monitor.top,std::min(y,monitor.bottom-height));
+    return {x,y,x+width,y+height};
+}
+}
+void AboutWindow::Show(HWND,RECT a,RECT m,UINT dpi){
+    int w=MulDiv(320,dpi,96),h=MulDiv(220,dpi,96);
+    RECT r=Position(a,m,w,h,MulDiv(8,dpi,96));
+    if(!surface_.EnsureSurface(w,h)) return;
+    auto ctx=surface_.Context();
+    ctx->BeginDraw();Render();
+    if(FAILED(ctx->EndDraw())||!surface_.Present()) return;
+    int arc=MulDiv(24,dpi,96);
+    HRGN bounds=CreateRoundRectRgn(0,0,w+1,h+1,arc,arc);
+    if(bounds&&!SetWindowRgn(window_,bounds,FALSE)) DeleteObject(bounds);
+    SetWindowPos(window_,HWND_TOPMOST,r.left,r.top,w,h,SWP_NOACTIVATE);
+    visible_=true;motion_.BeginShow(6,r.top<a.top?1:-1);
+    ShowWindow(window_,SW_SHOWNOACTIVATE);SetTimer(window_,1,16,nullptr);
+}
+void AboutWindow::Hide(){
+    if(!visible_) return;
+    KillTimer(window_,1);motion_.HideNow();ShowWindow(window_,SW_HIDE);visible_=false;
+}
+bool AboutWindow::ScreenRect(RECT& out) const{return visible_&&GetWindowRect(window_,&out);}
+void AboutWindow::Render(){
+    auto ctx=surface_.Context();
+    float s=surface_.Width()/320.f;
+    ctx->Clear(ColorF(0u,0.f));
+    auto box=D2D1::RectF(s,s,319*s,219*s);
+    paint_.FillRoundedRect(ctx,box,12*s,ColorF(0xf8f6f1));
+    paint_.DrawRoundedRect(ctx,box,12*s,ColorF(0xe5e0d5),s);
+    auto line=[&](const wchar_t* str,float y,float size,UINT color){
+        ComPtr<IDWriteTextFormat> f;
+        f.Attach(paint_.CreateFormat(size*s,size>20?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,
+            DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+        paint_.DrawText(ctx,str,f.Get(),{10*s,(y-20)*s,310*s,(y+20)*s},ColorF(color));
+    };
+    line(L"هنگام",39,24,0x2b2b2b);
+    line(L"نسخه ۱.۰.۰",69,12,0x777777);
+    line(L"تقویم سبک برای نوار وظیفه ویندوز ۱۱",104,13,0x2b2b2b);
+    paint_.DrawLine(ctx,{54*s,131*s},{266*s,131*s},ColorF(0xe5e0d5),s);
+    line(L"ساخته‌شده توسط AyubSoftware",155,12,0x777777);
+    line(L"داده‌ها از time.ir",182,12,0x777777);
+}
+}
