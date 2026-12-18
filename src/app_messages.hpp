@@ -11,6 +11,7 @@ constexpr ULONGLONG kTopMostReassertIntervalMs = 500;
 constexpr UINT kTrayStartupCommand = 40002;
 constexpr UINT kTrayExitCommand = 40003;
 constexpr UINT kTrayToggleCommand = 40005;
+constexpr UINT kTraySettingsCommand = 40006;
 constexpr UINT kRemoteCommandMessage = WM_APP + 3;  // sent by a second launch of hengam.exe
 constexpr UINT kContextMenuMessage = WM_APP + 4;    // right-click on the popover card
 constexpr WPARAM kRemoteOpenMenu = 1;

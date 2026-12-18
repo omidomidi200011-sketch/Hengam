@@ -65,7 +65,9 @@ bool ClockApp::CreateMessageWindow(){
 }
 bool ClockApp::Initialize(){
     if(!CreateMessageWindow()||!graphics_.Initialize(instance_)||!tooltip_.Create(graphics_,instance_)||
-       !about_.Create(graphics_,instance_)) return false;
+       !about_.Create(graphics_,instance_)||!settingsWindow_.Create(graphics_,instance_)) return false;
+    settings_=LoadSettings();ApplySettings();
+    settingsWindow_.SetActionHandler([this](SettingsAction action){OnSettingsAction(action);});
     tooltip_.SetAboutHandler([this]{ShowAbout();});
     tooltip_.SetContextMenuHandler([this]{PostMessageW(window_,kContextMenuMessage,0,0);});
     icon_=LoadIconW(instance_,MAKEINTRESOURCEW(IDI_APP_ICON));
@@ -97,7 +99,7 @@ void ClockApp::Shutdown(){
     if(mouseHook_) UnhookWindowsHookEx(mouseHook_);
     mouseHookOwner_=nullptr;
     if(pollTimerId_) KillTimer(window_,pollTimerId_);
-    tray_.Remove();tooltip_.Destroy();about_.Destroy();locator_.Stop();graphics_.Shutdown();
+    tray_.Remove();tooltip_.Destroy();about_.Destroy();settingsWindow_.Destroy();locator_.Stop();graphics_.Shutdown();
     if(window_) DestroyWindow(window_);
     calendar_.Stop();
 }
@@ -133,6 +135,8 @@ LRESULT ClockApp::HandleMessage(HWND w,UINT m,WPARAM a,LPARAM b){
 void ClockApp::DismissForOutsideClick(POINT p){
     RECT r{};
     if(about_.ScreenRect(r)&&!PtInRect(&r,p)) about_.Hide();
+    RECT settingsRect{};
+    if(settingsWindow_.ScreenRect(settingsRect)&&!PtInRect(&settingsRect,p)) settingsWindow_.Hide();
     if(!tooltip_.ContainsPoint(p)){
         if(!hovering_&&!revealOnStart_&&!tooltip_.IsVisible()){
             for(auto& loc:placements_) if(PtInRect(&loc.clock,p)) clickSuppressed_=true;
@@ -180,9 +184,10 @@ void ClockApp::ShowTrayMenu(){
     if(menuOpen_||shuttingDown_) return;
     auto menu=CreatePopupMenu();
     if(!menu) return;
-    menuOpen_=true;tooltip_.HideNow();about_.Hide();
+    menuOpen_=true;tooltip_.HideNow();about_.Hide();settingsWindow_.Hide();
     AppendMenuW(menu,MF_STRING|(Startup()?MF_CHECKED:0),kTrayStartupCommand,L"\u200EStart with Windows");
     AppendMenuW(menu,MF_STRING|(trayHidden_?0:MF_CHECKED),kTrayToggleCommand,L"\u200EShow tray icon");
+    AppendMenuW(menu,MF_STRING,kTraySettingsCommand,L"تنظیمات");
     AppendMenuW(menu,MF_STRING,kTrayAboutCommand,L"\u200EAbout");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     AppendMenuW(menu,MF_STRING,kTrayExitCommand,L"\u200EExit");
@@ -191,6 +196,7 @@ void ClockApp::ShowTrayMenu(){
     DestroyMenu(menu);PostMessageW(window_,WM_NULL,0,0);menuOpen_=false;
     if(cmd==kTrayExitCommand) PostQuitMessage(0);
     if(cmd==kTrayAboutCommand) ShowAbout();
+    if(cmd==kTraySettingsCommand) ShowSettings();
     if(cmd==kTrayToggleCommand){
         SetTrayHidden(!trayHidden_);
         if(trayHidden_){
@@ -208,15 +214,48 @@ const ClockPlacement& ClockApp::PreferredPlacement() const{
     return placements_.empty()?placement_:placements_.front();
 }
 void ClockApp::RecreateGraphics(){
-    tooltip_.Destroy();about_.Destroy();graphics_.Shutdown();ResetHover();
-    if(!graphics_.Initialize(instance_)||!tooltip_.Create(graphics_,instance_)||!about_.Create(graphics_,instance_)){
+    tooltip_.Destroy();about_.Destroy();settingsWindow_.Destroy();graphics_.Shutdown();ResetHover();
+    if(!graphics_.Initialize(instance_)||!tooltip_.Create(graphics_,instance_)||!about_.Create(graphics_,instance_)||
+       !settingsWindow_.Create(graphics_,instance_)){
         // Release the windows before the devices they use; OnPoll retries later.
-        tooltip_.Destroy();about_.Destroy();graphics_.Shutdown();
+        tooltip_.Destroy();about_.Destroy();settingsWindow_.Destroy();graphics_.Shutdown();
+    }else ApplySettings();
+}
+void ClockApp::ApplySettings(){
+    tooltip_.SetAppearance(settings_.theme,settings_.textScale,settings_.showOccasions);
+    about_.SetAppearance(settings_.theme,settings_.textScale);
+    hasShownContent_=false;  // the next poll redraws the popover with the new settings
+}
+SettingsView ClockApp::CurrentSettingsView() const{
+    return {settings_,Startup()};
+}
+void ClockApp::ShowSettings(){
+    if(graphics_.IsLost()) return;
+    tooltip_.HideNow();about_.Hide();ResetHover();revealOnStart_=false;
+    placements_=locator_.Placements();
+    auto& loc=PreferredPlacement();
+    if(loc.valid) settingsWindow_.Show(loc.clock,loc.monitor,loc.dpi,CurrentSettingsView());
+}
+void ClockApp::OnSettingsAction(SettingsAction action){
+    switch(action){
+    case SettingsAction::ToggleOccasions:settings_.showOccasions=!settings_.showOccasions;break;
+    case SettingsAction::ThemeLight:settings_.theme=Theme::Light;break;
+    case SettingsAction::ThemeDark:settings_.theme=Theme::Dark;break;
+    case SettingsAction::TextSmaller:settings_.textScale=ClampTextScale(settings_.textScale-kTextScaleStep);break;
+    case SettingsAction::TextLarger:settings_.textScale=ClampTextScale(settings_.textScale+kTextScaleStep);break;
+    case SettingsAction::ToggleStartup:
+        if(!ToggleStartup()) MessageBoxW(nullptr,L"تغییر تنظیمات ممکن نشد.",L"هنگام",MB_ICONERROR);
+        settingsWindow_.Update(CurrentSettingsView());
+        return;
+    case SettingsAction::About:settingsWindow_.Hide();ShowAbout();return;
+    case SettingsAction::Exit:PostQuitMessage(0);return;
     }
+    SaveSettings(settings_);ApplySettings();
+    settingsWindow_.Update(CurrentSettingsView());
 }
 void ClockApp::ShowAbout(){
     if(graphics_.IsLost()) return;
-    tooltip_.HideNow();ResetHover();revealOnStart_=false;
+    settingsWindow_.Hide();tooltip_.HideNow();ResetHover();revealOnStart_=false;
     placements_=locator_.Placements();
     auto& loc=PreferredPlacement();
     if(loc.valid) about_.Show(window_,loc.clock,loc.monitor,loc.dpi);
@@ -272,10 +311,10 @@ void ClockApp::OnPoll(){
         return;
     }
     if(now-lastTopMostTick_>=kTopMostReassertIntervalMs){
-        tooltip_.EnsureTopMost();about_.EnsureTopMost();lastTopMostTick_=now;
+        tooltip_.EnsureTopMost();about_.EnsureTopMost();settingsWindow_.EnsureTopMost();lastTopMostTick_=now;
     }
     RECT aboutRect{};
-    if(about_.ScreenRect(aboutRect)){nativeGuard_.active=false;return;}
+    if(about_.ScreenRect(aboutRect)||settingsWindow_.ScreenRect(aboutRect)){nativeGuard_.active=false;return;}
     placements_=locator_.Placements();
     POINT pt{};GetCursorPos(&pt);
     const ClockPlacement* hit=nullptr;
@@ -302,7 +341,7 @@ void ClockApp::OnPoll(){
     auto elapsed=now-hoverSinceTick_;
     if(!revealOnStart_&&elapsed<kPopoverHoverDelayMs) return;
     RefreshPopoverContent(calendar_.Snapshot());
-    if(!popoverContent_.fromApi&&calendar_.IsPending()&&elapsed<kPopoverDataWaitMs&&!tooltip_.IsVisible()) return;
+    if(settings_.showOccasions&&!popoverContent_.fromApi&&calendar_.IsPending()&&elapsed<kPopoverDataWaitMs&&!tooltip_.IsVisible()) return;
     if(!hasShownContent_||!SameContent(shownContent_,popoverContent_)||shownContent_.fromApi!=popoverContent_.fromApi){
         auto& p=placement_;
         hasShownContent_=tooltip_.IsVisible()?tooltip_.Update(popoverContent_,p.clock,p.monitor,p.dpi):

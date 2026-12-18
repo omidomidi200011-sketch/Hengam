@@ -1,6 +1,7 @@
 #include "about_window.hpp"
 #include "window_proc.hpp"
 #include <windowsx.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <cmath>
 namespace hengam {
@@ -42,7 +43,16 @@ LRESULT AboutWindow::HandleMessage(HWND w,UINT m,WPARAM a,LPARAM b){
             if(!motion_.IsVisible()){ShowWindow(w,SW_HIDE);visible_=false;}
         }
         return 0;
-    
+    case WM_LBUTTONUP:{
+        POINT p{GET_X_LPARAM(b),GET_Y_LPARAM(b)};
+        if(PtInRect(&telegramRect_,p)) ShellExecuteW(nullptr,L"open",L"https://t.me/AmirAlDev",nullptr,nullptr,SW_SHOWNORMAL);
+        return 0;
+    }
+    case WM_SETCURSOR:{
+        POINT p{};GetCursorPos(&p);ScreenToClient(w,&p);
+        if(PtInRect(&telegramRect_,p)){SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;}
+        break;
+    }
     }
     return DefWindowProcW(w,m,a,b);
 }
@@ -58,13 +68,14 @@ RECT Position(RECT anchor,RECT monitor,int width,int height,int gap){
 }
 }
 void AboutWindow::Show(HWND,RECT a,RECT m,UINT dpi){
-    int w=MulDiv(320,dpi,96),h=MulDiv(220,dpi,96);
+    const float k=dpi/96.f*paint_.TextScale();
+    int w=int(std::lround(320*k)),h=int(std::lround(240*k));
     RECT r=Position(a,m,w,h,MulDiv(8,dpi,96));
     if(!surface_.EnsureSurface(w,h)) return;
     auto ctx=surface_.Context();
     ctx->BeginDraw();Render();
     if(FAILED(ctx->EndDraw())||!surface_.Present()) return;
-    int arc=MulDiv(24,dpi,96);
+    int arc=int(std::lround(24*k));
     HRGN bounds=CreateRoundRectRgn(0,0,w+1,h+1,arc,arc);
     if(bounds&&!SetWindowRgn(window_,bounds,FALSE)) DeleteObject(bounds);
     SetWindowPos(window_,HWND_TOPMOST,r.left,r.top,w,h,SWP_NOACTIVATE);
@@ -79,21 +90,31 @@ bool AboutWindow::ScreenRect(RECT& out) const{return visible_&&GetWindowRect(win
 void AboutWindow::Render(){
     auto ctx=surface_.Context();
     float s=surface_.Width()/320.f;
+    const Palette& pal=paint_.Colors();
     ctx->Clear(ColorF(0u,0.f));
-    auto box=D2D1::RectF(s,s,319*s,219*s);
-    paint_.FillRoundedRect(ctx,box,12*s,ColorF(0xf8f6f1));
-    paint_.DrawRoundedRect(ctx,box,12*s,ColorF(0xe5e0d5),s);
+    auto box=D2D1::RectF(s,s,319*s,239*s);
+    paint_.FillRoundedRect(ctx,box,12*s,ColorF(pal.background));
+    paint_.DrawRoundedRect(ctx,box,12*s,ColorF(pal.border),s);
     auto line=[&](const wchar_t* str,float y,float size,UINT color){
         ComPtr<IDWriteTextFormat> f;
         f.Attach(paint_.CreateFormat(size*s,size>20?DWRITE_FONT_WEIGHT_SEMI_BOLD:DWRITE_FONT_WEIGHT_NORMAL,
             DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
         paint_.DrawText(ctx,str,f.Get(),{10*s,(y-20)*s,310*s,(y+20)*s},ColorF(color));
     };
-    line(L"هنگام",39,24,0x2b2b2b);
-    line(L"نسخه ۱.۰.۰",69,12,0x777777);
-    line(L"تقویم سبک برای نوار وظیفه ویندوز ۱۱",104,13,0x2b2b2b);
-    paint_.DrawLine(ctx,{54*s,131*s},{266*s,131*s},ColorF(0xe5e0d5),s);
-    line(L"ساخته‌شده توسط AmirAl",155,12,0x777777);
-    line(L"داده‌ها از time.ir",182,12,0x777777);
+    line(L"هنگام",39,24,pal.ink);
+    line(L"نسخه ۱.۰.۰",69,12,pal.subtle);
+    line(L"تقویم سبک برای نوار وظیفه ویندوز ۱۱",104,13,pal.ink);
+    paint_.DrawLine(ctx,{54*s,131*s},{266*s,131*s},ColorF(pal.separator),s);
+    line(L"ساخته‌شده توسط AmirAl",155,12,pal.subtle);
+    // Clickable Telegram line; the hit area follows the measured text.
+    const wchar_t* telegram=L"\u2066Telegram · @AmirAlDev\u2069";
+    {
+        ComPtr<IDWriteTextFormat> f;
+        f.Attach(paint_.CreateFormat(12*s,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+        const float half=paint_.MeasureText(ctx,telegram,f.Get(),300*s).width/2+8*s;
+        telegramRect_={LONG(160*s-half),LONG(164*s),LONG(160*s+half),LONG(192*s)};
+    }
+    line(telegram,178,12,pal.subtle);
+    line(L"داده‌ها از time.ir",202,12,pal.subtle);
 }
 }

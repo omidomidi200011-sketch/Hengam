@@ -3,11 +3,29 @@
 #include <d2d1_1.h>
 #include <dwrite_3.h>
 #include "graphics_device.hpp"
+#include "settings.hpp"
 #include <wrl/client.h>
 #include <string>
 namespace hengam {
+// Colours as 0xRRGGBB. The Light palette is the original milky-white look.
+struct Palette {
+    UINT background;
+    UINT border;
+    UINT separator;
+    UINT ink;       // primary text
+    UINT label;     // date labels and the "no occasions" line
+    UINT subtle;    // secondary lines on the About card
+    UINT link;      // links and bullets
+    UINT holiday;   // holiday accent
+    UINT control;   // fill of buttons and unchecked boxes in the settings card
+};
 class D2DPaint {
 public:
+    void SetAppearance(Theme theme, int textScalePercent);
+    const Palette& Colors() const;
+    // Layout scale for text size: windows multiply their whole layout by it, so card
+    // size, columns and fonts grow together.
+    float TextScale() const { return textScalePercent_ / 100.f; }
     bool Initialize(GraphicsDevice& device, HINSTANCE instance);
     void Shutdown();
     IDWriteTextFormat* CreateFormat(float size, DWRITE_FONT_WEIGHT weight, DWRITE_TEXT_ALIGNMENT align, DWRITE_PARAGRAPH_ALIGNMENT parAlign);
@@ -22,6 +40,8 @@ private:
     bool SelectFamily(IDWriteFontCollection* fonts);
     Microsoft::WRL::ComPtr<IDWriteInMemoryFontFileLoader> loader_;
     std::wstring name_ = L"Segoe UI";
+    Theme theme_ = Theme::Light;
+    int textScalePercent_ = kTextScaleDefault;
     Microsoft::WRL::ComPtr<IDWriteFactory> writeFactory_;
     Microsoft::WRL::ComPtr<IDWriteFontCollection> fontCollection_;
 };

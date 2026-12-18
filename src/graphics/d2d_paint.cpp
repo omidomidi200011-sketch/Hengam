@@ -76,4 +76,14 @@ D2D1_SIZE_F D2DPaint::MeasureText(ID2D1DeviceContext*,const std::wstring& s,IDWr
     if(f&&SUCCEEDED(writeFactory_->CreateTextLayout(s.c_str(),UINT32(s.size()),f,w,10000,&layout))) layout->GetMetrics(&m);
     return {m.width,m.height};
 }
+namespace {
+const Palette kLightPalette{0xf8f6f1,0xe5e0d5,0xe5e0d5,0x2b2b2b,0x8a8a8a,0x777777,0xb08d57,0xc0392b,0xece8de};
+const Palette kDarkPalette{0x1e1e1e,0x333333,0x333333,0xe8e8e8,0x9a9a9a,0x9a9a9a,0xc9a86a,0xe06c5a,0x2b2b2b};
+}
+void D2DPaint::SetAppearance(Theme theme,int textScalePercent){
+    theme_=theme;textScalePercent_=ClampTextScale(textScalePercent);
+}
+const Palette& D2DPaint::Colors() const{
+    return theme_==Theme::Dark?kDarkPalette:kLightPalette;
+}
 }

@@ -5,6 +5,8 @@
 #include "calendar_service.hpp"
 #include "graphics_device.hpp"
 #include "native_calendar.hpp"
+#include "settings.hpp"
+#include "settings_window.hpp"
 #include "taskbar_clock_locator.hpp"
 #include "tooltip_window.hpp"
 #include "tray_icon.hpp"
@@ -38,6 +40,10 @@ private:
     void OnTrayEvent(LPARAM lParam);
     void ShowTrayMenu();
     void ShowAbout();
+    void ShowSettings();
+    void OnSettingsAction(SettingsAction action);
+    void ApplySettings();
+    SettingsView CurrentSettingsView() const;
     void AddTrayIcon();
     void LoadTrayHidden();
     void ApplyTrayVisibility();
@@ -72,6 +78,8 @@ private:
     CalendarService calendar_;
     TooltipWindow tooltip_;
     AboutWindow about_;
+    SettingsWindow settingsWindow_;
+    Settings settings_;
     std::vector<ClockPlacement> placements_;
     ClockPlacement placement_;
     PopoverContent popoverContent_;

@@ -44,6 +44,22 @@ The tray icon is shown by default. Right-click it and clear **Show tray icon** t
 
 `hengam.exe --show-tray` and `hengam.exe --hide-tray` change the setting directly, in a running or a new copy.
 
+## Popover layout
+
+The popover shows the weekday, then the Jalali, Gregorian and Hijri rows on the right. A large Jalali day numeral (Persian digits, in the accent colour) has its own column on the left, so the card is 460 logical pixels wide at 100%. The numeral follows the theme and the text size, and stays centred on the date block when the occasions are hidden.
+
+## Settings
+
+Right-click the tray icon (or the popover card) and choose **تنظیمات** to open the settings card. It has:
+
+- **نمایش مناسبت‌ها**: show or hide the occasions. When hidden, the popover has no separator, list or "not available" line, and is shorter. The data is still fetched in the background.
+- **تم**: روشن (Light, the default milky-white look) or تاریک (Dark). The popover, the About card and the settings card all follow it.
+- **اندازه متن**: text size from 80% to 140% in steps of 5, default 100%. The whole card layout is scaled with the text, so the cards grow and shrink with it.
+- **شروع با ویندوز**: Start with Windows, the same as in the tray menu.
+- **درباره هنگام** and **خروج**: About and Exit.
+
+Changes apply at once and are saved in `HKCU\Software\AmirAl\Hengam`: `ShowOccasions` (DWORD), `Theme` (string, `Light` or `Dark`) and `TextScale` (DWORD, percent). The About card has a clickable Telegram line that opens https://t.me/AmirAlDev.
+
 ## Native clock tooltip
 
 While the cursor is over the clock, Hengam hides the small tooltip window that Explorer shows for it (a `tooltips_class32` or `Xaml_WindowedPopupClass` window of the taskbar process). It listens for new windows with `SetWinEventHook` and re-checks every 50 ms. The clock itself and its click flyout are not touched. Hovering and clicking the clock behave as in Windows.

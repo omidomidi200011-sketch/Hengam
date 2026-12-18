@@ -6,6 +6,11 @@
 namespace hengam {
 using Microsoft::WRL::ComPtr;
 using D2D1::ColorF;
+namespace {
+// Logical pixels reserved on the left for the large Jalali day numeral.
+constexpr float kNumeralColumn=80;
+constexpr float kCardWidth=380+kNumeralColumn;
+}
 LRESULT CALLBACK TooltipWindow::WindowProc(HWND w,UINT m,WPARAM a,LPARAM b){
     return WindowProcDispatch(w,m,a,b,&TooltipWindow::HandleMessage);
 }
@@ -43,15 +48,15 @@ LRESULT TooltipWindow::HandleMessage(HWND w,UINT m,WPARAM a,LPARAM b){
         }
         return 0;
     case WM_LBUTTONUP:
-        if(GET_X_LPARAM(b)>=surface_.Width()-MulDiv(126,dpi_,96)&&
-           GET_Y_LPARAM(b)>=surface_.Height()-MulDiv(44,dpi_,96)&&aboutHandler_) aboutHandler_();
+        if(GET_X_LPARAM(b)>=surface_.Width()-Px(126)&&
+           GET_Y_LPARAM(b)>=surface_.Height()-Px(44)&&aboutHandler_) aboutHandler_();
         return 0;
     case WM_RBUTTONUP:
         if(contextMenuHandler_) contextMenuHandler_();
         return 0;
     case WM_SETCURSOR:{
         POINT p{};GetCursorPos(&p);ScreenToClient(w,&p);
-        if(p.x>=surface_.Width()-MulDiv(126,dpi_,96)&&p.y>=surface_.Height()-MulDiv(44,dpi_,96)){
+        if(p.x>=surface_.Width()-Px(126)&&p.y>=surface_.Height()-Px(44)){
             SetCursor(LoadCursorW(nullptr,IDC_HAND));return TRUE;
         }
         break;
@@ -81,13 +86,13 @@ bool TooltipWindow::Show(const PopoverContent& c,RECT a,RECT m,UINT dpi){
 }
 bool TooltipWindow::Update(const PopoverContent& c,RECT a,RECT m,UINT dpi){
     dpi_=dpi;anchor_=a;monitor_=m;content_=c;
-    int w=MulDiv(380,dpi,96),h=MeasureHeight(c,w);
+    int w=Px(kCardWidth),h=MeasureHeight(c,w);
     RECT r=Position(a,m,w,h,MulDiv(8,dpi,96));
     if(!surface_.EnsureSurface(w,h)) return false;
     auto ctx=surface_.Context();
     ctx->BeginDraw();Render(c,w,h);
     if(FAILED(ctx->EndDraw())||!surface_.Present()) return false;
-    int arc=MulDiv(24,dpi,96);
+    int arc=Px(24);
     HRGN bounds=CreateRoundRectRgn(0,0,w+1,h+1,arc,arc);
     if(bounds&&!SetWindowRgn(window_,bounds,FALSE)) DeleteObject(bounds);
     return SetWindowPos(window_,HWND_TOPMOST,r.left,r.top,w,h,SWP_NOACTIVATE)!=FALSE;
@@ -109,8 +114,11 @@ bool TooltipWindow::ContainsPoint(POINT p,int margin) const{
     if(!IsVisible()||!GetWindowRect(window_,&r)) return false;
     InflateRect(&r,margin,margin);return PtInRect(&r,p)!=FALSE;
 }
+float TooltipWindow::LayoutScale() const{return dpi_/96.f*paint_.TextScale();}
+int TooltipWindow::Px(float logical) const{return int(std::lround(logical*LayoutScale()));}
 int TooltipWindow::MeasureHeight(const PopoverContent& c,int width){
-    float s=dpi_/96.f;
+    const float s=LayoutScale();
+    if(!showOccasions_) return int(std::ceil(200*s));
     ComPtr<IDWriteTextFormat> f;
     f.Attach(paint_.CreateFormat(13*s,DWRITE_FONT_WEIGHT_NORMAL,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
     if(f) f->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
@@ -123,12 +131,13 @@ int TooltipWindow::MeasureHeight(const PopoverContent& c,int width){
 void TooltipWindow::Render(const PopoverContent& c,int width,int height){
     auto ctx=surface_.Context();
     const float pixelWidth=static_cast<float>(width),pixelHeight=static_cast<float>(height);
-    float s=dpi_/96.f,w=pixelWidth/s,h=pixelHeight/s;
+    const float s=LayoutScale(),w=pixelWidth/s,h=pixelHeight/s;
+    const Palette& pal=paint_.Colors();
     ctx->Clear(ColorF(0u,0.f));
     auto rect=D2D1::RectF(s,s,pixelWidth-s,pixelHeight-s);
-    paint_.FillRoundedRect(ctx,rect,12*s,ColorF(0xf8f6f1));
-    paint_.DrawRoundedRect(ctx,rect,12*s,ColorF(0xe5e0d5),s);
-    constexpr UINT ink=0x2b2b2b,gray=0x8a8a8a,red=0xc0392b,gold=0xb08d57;
+    paint_.FillRoundedRect(ctx,rect,12*s,ColorF(pal.background));
+    paint_.DrawRoundedRect(ctx,rect,12*s,ColorF(pal.border),s);
+    const UINT ink=pal.ink,gray=pal.label,red=pal.holiday,gold=pal.link;
     auto text=[&](const std::wstring& str,float size,UINT color,float left,float right,float y,float line,bool wrap=false){
         ComPtr<IDWriteTextFormat> f;
         // DirectWrite leading is the physical right edge for RTL.
@@ -139,23 +148,33 @@ void TooltipWindow::Render(const PopoverContent& c,int width,int height){
         paint_.DrawText(ctx,str,f.Get(),{left*s,y*s,right*s,(y+line)*s},ColorF(color));
         return line;
     };
-    text(c.weekday,22,c.holiday?red:ink,120,w-22,10,40);
-    if(c.holiday) text(L"تعطیل",13,red,20,78,10,40);
+    text(c.weekday,22,c.holiday?red:ink,120+kNumeralColumn,w-22,10,40);
+    if(c.holiday) text(L"تعطیل",13,red,20+kNumeralColumn,78+kNumeralColumn,10,40);
     auto row=[&](float y,const wchar_t* label,Date d,const std::wstring& month){
-        text(label,12,gray,282,w-22,y,31);
+        text(label,12,gray,282+kNumeralColumn,w-22,y,31);
         const std::wstring value=d.year>0?L"\u2066"+ToPersianDigits(FormatDate(d))+L"\u2069":std::wstring(L"—");
-        text(value,15,ink,146,265,y,31);
-        text(month,15,ink,14,132,y,31);
+        text(value,15,ink,146+kNumeralColumn,265+kNumeralColumn,y,31);
+        text(month,15,ink,14+kNumeralColumn,132+kNumeralColumn,y,31);
     };
     row(53,L"خورشیدی",c.jalali,c.jalaliMonthName);
     row(84,L"میلادی",c.gregorian,c.gregorianMonthName);
     row(115,L"قمری",c.hijri,c.hijriMonthName);
-    paint_.DrawLine(ctx,{22*s,155*s},{(w-22)*s,155*s},ColorF(0xe5e0d5),s);
-    float y=165;
-    if(c.occasions.empty()) text(c.fromApi?L"مناسبت خاصی نیست":L"مناسبت‌ها در دسترس نیست",13,gray,22,w-22,y,26);
-    for(auto& o:c.occasions){
-        text(L"•",16,o.holiday?red:gold,w-34,w-22,y,26);
-        y+=text(o.text,13,o.holiday?red:ink,20,w-38,y,26,true);
+    // Large Jalali day numeral in its own column on the left, centred on the date block
+    // (y 10..146). It is 2.4x the date value size (15) and uses the accent colour.
+    if(c.jalali.year>0&&c.jalali.day>0){
+        ComPtr<IDWriteTextFormat> f;
+        f.Attach(paint_.CreateFormat(36*s,DWRITE_FONT_WEIGHT_SEMI_BOLD,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+        paint_.DrawText(ctx,ToPersianDigits(std::to_wstring(c.jalali.day)),f.Get(),
+            {8*s,43*s,(kNumeralColumn+4)*s,113*s},ColorF(gold));
+    }
+    if(showOccasions_){
+        paint_.DrawLine(ctx,{22*s,155*s},{(w-22)*s,155*s},ColorF(pal.separator),s);
+        float y=165;
+        if(c.occasions.empty()) text(c.fromApi?L"مناسبت خاصی نیست":L"مناسبت‌ها در دسترس نیست",13,gray,22,w-22,y,26);
+        for(auto& o:c.occasions){
+            text(L"•",16,o.holiday?red:gold,w-34,w-22,y,26);
+            y+=text(o.text,13,o.holiday?red:ink,20,w-38,y,26,true);
+        }
     }
     text(L"درباره هنگام",13,gold,w-126,w-22,h-44,40);
 }

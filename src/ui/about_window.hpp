@@ -10,6 +10,7 @@ public:
     void Destroy();
     void Show(HWND owner, RECT anchor, RECT monitor, UINT dpi);
     void Hide();
+    void SetAppearance(Theme theme, int textScalePercent) { paint_.SetAppearance(theme, textScalePercent); }
     bool ScreenRect(RECT& out) const;
     void EnsureTopMost();
     LRESULT HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -22,6 +23,7 @@ private:
     D2DPaint paint_;
     HWND window_ = nullptr;
     HINSTANCE instance_ = nullptr;
+    RECT telegramRect_{};  // client pixels, set by Render
     bool visible_ = false;
     static constexpr wchar_t kClassName[] = L"HengamAboutWindow";
 };

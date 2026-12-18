@@ -18,6 +18,10 @@ public:
     bool IsVisible() const;
     bool ContainsPoint(POINT pt, int proximity = 0) const;
     void EnsureTopMost();
+    void SetAppearance(Theme theme, int textScalePercent, bool showOccasions) {
+        paint_.SetAppearance(theme, textScalePercent);
+        showOccasions_ = showOccasions;
+    }
     void SetAboutHandler(std::function<void()> handler) { aboutHandler_ = std::move(handler); }
     void SetContextMenuHandler(std::function<void()> handler) { contextMenuHandler_ = std::move(handler); }
     LRESULT HandleMessage(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
@@ -25,6 +29,8 @@ private:
     static LRESULT CALLBACK WindowProc(HWND, UINT, WPARAM, LPARAM);
     void Render(const PopoverContent& content, int width, int height);
     int MeasureHeight(const PopoverContent& content, int width);
+    float LayoutScale() const;
+    int Px(float logical) const;
     GraphicsDevice* device_ = nullptr;
     CompositionSurface surface_;
     CardMotion motion_;
@@ -37,6 +43,7 @@ private:
     PopoverContent content_;
     std::function<void()> aboutHandler_;
     std::function<void()> contextMenuHandler_;
+    bool showOccasions_ = true;
     bool visible_ = false;
     bool animatingOut_ = false;
     static constexpr wchar_t kClassName[] = L"HengamTooltipWindow";
